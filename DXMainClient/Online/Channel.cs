@@ -102,15 +102,23 @@ namespace DTAClient.Online
             notifyOnUserListChange = UserINISettings.Instance.NotifyOnUserListChange;
         }
 
-        public void AddUser(ChannelUser user)
+        public void AddUser(ChannelUser user) => TryAddUser(user);
+
+        private bool TryAddUser(ChannelUser user)
         {
-            users.Add(user.IRCUser.Name, user);
+            string name = user.IRCUser.Name;
+            if (users.Find(name) != null)
+                return false;
+
+            users.Add(name, user);
             UserAdded?.Invoke(this, new ChannelUserEventArgs(user));
+            return true;
         }
 
         public void OnUserJoined(ChannelUser user)
         {
-            AddUser(user);
+            if (!TryAddUser(user))
+                return;
 
             if (notifyOnUserListChange)
             {
@@ -208,6 +216,8 @@ namespace DTAClient.Online
             if (user != null)
             {
                 users.Remove(oldUserName);
+                users.Remove(newUserName);
+                user.IRCUser.Name = newUserName;
                 users.Add(newUserName, user);
                 UserNameChanged?.Invoke(this, new UserNameChangedEventArgs(oldUserName, user.IRCUser));
             }

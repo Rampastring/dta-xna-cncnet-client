@@ -1,4 +1,4 @@
-﻿using ClientCore;
+using ClientCore;
 using ClientCore.CnCNet5;
 using DTAClient.Domain.Multiplayer.CnCNet;
 using DTAClient.Online.EventArguments;
@@ -138,6 +138,7 @@ namespace DTAClient.Online
                 throw new ArgumentException("The channel already exists!", "channel");
 
             channels.Add(channel);
+            channel.UserListCleared += Channel_UserListCleared;
         }
 
         public void RemoveChannel(Channel channel)
@@ -145,7 +146,24 @@ namespace DTAClient.Online
             if (channel.Persistent)
                 throw new ArgumentException("Persistent channels cannot be removed.", "channel");
 
-            channels.Remove(channel);
+            if (channels.Remove(channel))
+            {
+                channel.UserListCleared -= Channel_UserListCleared;
+                RemoveChannelMemberships(channel);
+            }
+        }
+
+        private void Channel_UserListCleared(object sender, EventArgs e) =>
+            RemoveChannelMemberships((Channel)sender);
+
+        private void RemoveChannelMemberships(Channel channel)
+        {
+            for (int i = UserList.Count - 1; i >= 0; i--)
+            {
+                IRCUser user = UserList[i];
+                if (user.Channels.Remove(channel.ChannelName) && user.Channels.Count == 0)
+                    RemoveUserAt(i);
+            }
         }
 
         public IRCColor[] GetIRCColors()
@@ -158,7 +176,7 @@ namespace DTAClient.Online
             connection.QueueMessage(QueuedMessageType.SYSTEM_MESSAGE, 10, "PART " + channel.ChannelName);
 
             if (!channel.Persistent)
-                channels.Remove(channel);
+                RemoveChannel(channel);
         }
 
         public void SetMainChannel(Channel channel)
@@ -434,10 +452,12 @@ namespace DTAClient.Online
         {
             ConnectionLost?.Invoke(this, new ConnectionLostEventArgs(reason));
 
+            UserList.Clear();
             for (int i = 0; i < channels.Count; i++)
             {
                 if (!channels[i].Persistent)
                 {
+                    channels[i].UserListCleared -= Channel_UserListCleared;
                     channels.RemoveAt(i);
                     i--;
                 }
@@ -446,8 +466,6 @@ namespace DTAClient.Online
                     channels[i].ClearUsers();
                 }
             }
-
-            UserList.Clear();
 
             MainChannel.AddMessage(new ChatMessage(Color.Red, "Connection to CnCNet has been lost."));
             connected = false;
@@ -482,10 +500,12 @@ namespace DTAClient.Online
 
         private void DoDisconnected()
         {
+            UserList.Clear();
             for (int i = 0; i < channels.Count; i++)
             {
                 if (!channels[i].Persistent)
                 {
+                    channels[i].UserListCleared -= Channel_UserListCleared;
                     channels.RemoveAt(i);
                     i--;
                 }
@@ -497,8 +517,6 @@ namespace DTAClient.Online
 
             MainChannel.AddMessage(new ChatMessage("You have disconnected from CnCNet."));
             connected = false;
-
-            UserList.Clear();
 
             Disconnected?.Invoke(this, EventArgs.Empty);
         }
@@ -584,21 +602,10 @@ namespace DTAClient.Online
                 name = userName.Remove(0, 1);
             }
 
-            IRCUser ircUser = null;
-
-            // Check if we already know this user from another channel
-            // Avoid LINQ here for performance reasons
-            foreach (var user in UserList)
-            {
-                if (user.Name == name)
-                {
-                    ircUser = (IRCUser)user.Clone();
-                    break;
-                }
-            }
-
-            // If we don't know the user, create a new one
-            if (ircUser == null)
+            // Use the same user record in the global list and every channel roster.
+            IRCUser ircUser = UserList.Find(user => string.Equals(user.Name, name, StringComparison.OrdinalIgnoreCase));
+            bool isNewUser = ircUser == null;
+            if (isNewUser)
             {
                 string identifier = userAddress.Split('@')[0];
                 string[] parts = identifier.Split('.');
@@ -612,13 +619,18 @@ namespace DTAClient.Online
                 AddUserToGlobalUserList(ircUser);
             }
 
+            AddChannelMembership(ircUser, channel);
             var channelUser = new ChannelUser(ircUser);
             channelUser.IsAdmin = isAdmin;
-
-            ircUser.Channels.Add(channelName);
             channel.OnUserJoined(channelUser);
 
             //UserJoinedChannel?.Invoke(this, new ChannelUserEventArgs(channelName, userName));
+        }
+
+        private static void AddChannelMembership(IRCUser user, Channel channel)
+        {
+            if (!user.Channels.Contains(channel.ChannelName))
+                user.Channels.Add(channel.ChannelName);
         }
 
         private void AddUserToGlobalUserList(IRCUser user)
@@ -645,19 +657,14 @@ namespace DTAClient.Online
 
             if (userName == ProgramConstants.PLAYERNAME)
             {
-                channel.Users.DoForAllUsers(user =>
-                {
-                    RemoveChannelFromUser(user.IRCUser.Name, channelName);
-                });
-
                 if (!channel.Persistent)
-                    channels.Remove(channel);
+                    RemoveChannel(channel);
 
                 channel.ClearUsers();
                 return;
             }
 
-            RemoveChannelFromUser(userName, channelName);
+            RemoveChannelFromUser(userName, channel.ChannelName);
         }
 
         public void OnUserLeftChannel(string channelName, string userName)
@@ -677,20 +684,15 @@ namespace DTAClient.Online
 
             if (userName == ProgramConstants.PLAYERNAME)
             {
-                channel.Users.DoForAllUsers(user =>
-                {
-                    RemoveChannelFromUser(user.IRCUser.Name, channelName);
-                });
-
                 if (!channel.Persistent)
-                    channels.Remove(channel);
+                    RemoveChannel(channel);
 
                 channel.ClearUsers();
 
                 return;
             }
 
-            RemoveChannelFromUser(userName, channelName);
+            RemoveChannelFromUser(userName, channel.ChannelName);
         }
 
         /// <summary>
@@ -702,18 +704,20 @@ namespace DTAClient.Online
         /// <param name="channelName">The name of the channel.</param>
         public void RemoveChannelFromUser(string userName, string channelName)
         {
-            var userIndex = UserList.FindIndex(user => user.Name.ToLower() == userName.ToLower());
-            if (userIndex > -1)
-            {
-                var ircUser = UserList[userIndex];
-                ircUser.Channels.Remove(channelName);
+            int userIndex = UserList.FindIndex(user => string.Equals(user.Name, userName, StringComparison.OrdinalIgnoreCase));
+            if (userIndex < 0)
+                return;
 
-                if (ircUser.Channels.Count == 0)
-                {
-                    UserList.RemoveAt(userIndex);
-                    UserRemoved?.Invoke(this, new UserNameIndexEventArgs(userIndex, userName));
-                }
-            }
+            IRCUser user = UserList[userIndex];
+            if (user.Channels.Remove(channelName.ToLowerInvariant()) && user.Channels.Count == 0)
+                RemoveUserAt(userIndex);
+        }
+
+        private void RemoveUserAt(int userIndex)
+        {
+            string userName = UserList[userIndex].Name;
+            UserList.RemoveAt(userIndex);
+            UserRemoved?.Invoke(this, new UserNameIndexEventArgs(userIndex, userName));
         }
 
         public void OnUserListReceived(string channelName, string[] userList)
@@ -745,7 +749,7 @@ namespace DTAClient.Online
                     name = userName.Substring(1);
 
                 // Check if we already know the IRC user from another channel
-                IRCUser ircUser = UserList.Find(u => u.Name == name);
+                IRCUser ircUser = UserList.Find(u => string.Equals(u.Name, name, StringComparison.OrdinalIgnoreCase));
 
                 // If the user isn't familiar to us already,
                 // create a new user instance and add it to the global user list
@@ -755,6 +759,7 @@ namespace DTAClient.Online
                     UserList.Add(ircUser);
                 }
 
+                AddChannelMembership(ircUser, channel);
                 var channelUser = new ChannelUser(ircUser);
                 channelUser.IsAdmin = isAdmin;
 
@@ -776,13 +781,9 @@ namespace DTAClient.Online
         {
             new List<Channel>(channels).ForEach(ch => ch.OnUserQuitIRC(userName));
 
-            int userIndex = UserList.FindIndex(user => user.Name == userName);
-
-            if (userIndex > -1)
-            {
-                UserList.RemoveAt(userIndex);
-                UserRemoved?.Invoke(this, new UserNameIndexEventArgs(userIndex, userName));
-            }
+            int userIndex = UserList.FindIndex(user => string.Equals(user.Name, userName, StringComparison.OrdinalIgnoreCase));
+            if (userIndex >= 0)
+                RemoveUserAt(userIndex);
         }
 
         public void OnWelcomeMessageReceived(string message)
@@ -918,16 +919,28 @@ namespace DTAClient.Online
 
         private void DoUserNicknameChange(string oldNickname, string newNickname)
         {
-            IRCUser user = UserList.Find(u => u.Name.ToUpper() == oldNickname.ToUpper());
-            if (user == null)
+            IRCUser user = UserList.Find(u => string.Equals(u.Name, oldNickname, StringComparison.OrdinalIgnoreCase));
+            string previousName = user?.Name ?? oldNickname;
+            if (user != null)
             {
-                Logger.Log("DoUserNicknameChange: Failed to find user with nickname " + oldNickname);
-                return;
-            }
-            string realOldNickname = user.Name; // To make sure that case matches
-            user.Name = newNickname;
+                // A server-approved rename supersedes a stale entry for the destination nickname.
+                IRCUser staleUser = UserList.Find(u => u != user && string.Equals(u.Name, newNickname, StringComparison.OrdinalIgnoreCase));
 
-            channels.ForEach(ch => ch.OnUserNameChanged(realOldNickname, newNickname));
+                if (staleUser != null)
+                {
+                    UserList.Remove(staleUser);
+                    foreach (Channel channel in channels)
+                    {
+                        if (channel.Users.Find(staleUser.Name)?.IRCUser == staleUser)
+                            channel.Users.Remove(staleUser.Name);
+                    }
+                    staleUser.Channels.Clear();
+                }
+
+                user.Name = newNickname;
+            }
+
+            new List<Channel>(channels).ForEach(ch => ch.OnUserNameChanged(previousName, newNickname));
         }
     }
 

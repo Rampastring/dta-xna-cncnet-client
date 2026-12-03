@@ -15,7 +15,7 @@ namespace DTAClient.Online
     {
         public SortedUserCollection(Func<T, T, int> userComparer)
         {
-            dictionary = new Dictionary<string, LinkedListNode<T>>();
+            dictionary = new Dictionary<string, LinkedListNode<T>>(StringComparer.OrdinalIgnoreCase);
             linkedList = new LinkedList<T>();
             this.userComparer = userComparer;
         }
@@ -32,7 +32,7 @@ namespace DTAClient.Online
             if (linkedList.Count == 0)
             {
                 var node = linkedList.AddFirst(item);
-                dictionary.Add(username.ToLower(), node);
+                dictionary.Add(username, node);
                 return;
             }
 
@@ -42,14 +42,14 @@ namespace DTAClient.Online
                 if (userComparer(currentNode.Value, item) > 0)
                 {
                     var node = linkedList.AddBefore(currentNode, item);
-                    dictionary.Add(username.ToLower(), node);
+                    dictionary.Add(username, node);
                     break;
                 }
 
                 if (currentNode.Next == null)
                 {
                     var node = linkedList.AddAfter(currentNode, item);
-                    dictionary.Add(username.ToLower(), node);
+                    dictionary.Add(username, node);
                     break;
                 }
 
@@ -59,10 +59,10 @@ namespace DTAClient.Online
 
         public bool Remove(string username)
         {
-            if (dictionary.TryGetValue(username.ToLower(), out var node))
+            if (dictionary.TryGetValue(username, out var node))
             {
                 linkedList.Remove(node);
-                dictionary.Remove(username.ToLower());
+                dictionary.Remove(username);
                 return true;
             }
 
@@ -71,7 +71,7 @@ namespace DTAClient.Online
 
         public T Find(string username)
         {
-            if (dictionary.TryGetValue(username.ToLower(), out var node))
+            if (dictionary.TryGetValue(username, out var node))
                 return node.Value;
 
             return default(T);
@@ -79,7 +79,7 @@ namespace DTAClient.Online
 
         public void Reinsert(string username)
         {
-            var existing = Find(username.ToLower());
+            var existing = Find(username);
             if (existing == null)
                 return;
 

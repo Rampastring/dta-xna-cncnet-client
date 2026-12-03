@@ -1191,12 +1191,6 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                 if (currentChatChannel.ChannelName != "#cncnet" &&
                     currentChatChannel.ChannelName != gameCollection.GetGameChatChannelNameFromIdentifier(localGameID))
                 {
-                    // Remove the assigned channels from the users so we don't have ghost users on the PM user list
-                    currentChatChannel.Users.DoForAllUsers(user =>
-                    {
-                        connectionManager.RemoveChannelFromUser(user.IRCUser.Name, currentChatChannel.ChannelName);
-                    });
-
                     currentChatChannel.Leave();
                 }
             }

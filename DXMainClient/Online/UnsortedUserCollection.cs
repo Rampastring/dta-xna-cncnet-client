@@ -13,13 +13,13 @@ namespace DTAClient.Online
     /// </summary>
     public class UnsortedUserCollection<T> : IUserCollection<T>
     {
-        private Dictionary<string, T> dictionary = new Dictionary<string, T>();
+        private Dictionary<string, T> dictionary = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
 
         public int Count => dictionary.Count;
 
         public void Add(string username, T item)
         {
-            dictionary.Add(username.ToLower(), item);
+            dictionary.Add(username, item);
         }
 
         public void Clear()
@@ -39,7 +39,7 @@ namespace DTAClient.Online
 
         public T Find(string username)
         {
-            if (dictionary.TryGetValue(username.ToLower(), out T value))
+            if (dictionary.TryGetValue(username, out T value))
                 return value;
 
             return default(T);
@@ -57,7 +57,7 @@ namespace DTAClient.Online
 
         public bool Remove(string username)
         {
-            return dictionary.Remove(username.ToLower());
+            return dictionary.Remove(username);
         }
     }
 }

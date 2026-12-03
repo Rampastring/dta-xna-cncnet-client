@@ -182,6 +182,14 @@
       </ItemGroup>
     </Otherwise>
   </Choose>
+  <ItemGroup Condition="'$(Platform)' != 'XNAFramework' And '$(Platform)' != 'WindowsGL'">
+    <Reference Include="SharpDX">
+      <HintPath>..\References\Windows\SharpDX.dll</HintPath>
+    </Reference>
+    <Reference Include="SharpDX.Direct3D11">
+      <HintPath>..\References\Windows\SharpDX.Direct3D11.dll</HintPath>
+    </Reference>
+  </ItemGroup>
   <ItemGroup>
     <Reference Include="DiscordRPC, Version=1.0.115.0, Culture=neutral, processorArchitecture=MSIL">
       <SpecificVersion>False</SpecificVersion>

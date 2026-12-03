@@ -312,6 +312,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
         /// </summary>
         public void DetachFromChannel()
         {
+            tunnelSelectionWindow.Disable();
             negotiationStatusPanel.Disable();
             if (channel != null)
                 tunnelSession.Clear();

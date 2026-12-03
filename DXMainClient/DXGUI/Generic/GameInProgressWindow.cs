@@ -112,12 +112,12 @@ namespace DTAClient.DXGUI
                 WindowManager.Cursor.Visible = true;
             ProgramConstants.IsInGame = false;
             Game.TargetElapsedTime = TimeSpan.FromMilliseconds(1000.0 / UserINISettings.Instance.ClientFPS);
-            if (UserINISettings.Instance.MinimizeWindowsOnGameStart)
+            if (!GameClass.IsGraphicsDeviceLost && UserINISettings.Instance.MinimizeWindowsOnGameStart)
                 WindowManager.MaximizeWindow();
 
             UserINISettings.Instance.ReloadSettings();
 
-            if (UserINISettings.Instance.BorderlessWindowedClient)
+            if (!GameClass.IsGraphicsDeviceLost && UserINISettings.Instance.BorderlessWindowedClient)
             {
                 // Hack: Re-set graphics mode
                 // Windows resizes our window if we're in fullscreen mode and
@@ -138,7 +138,7 @@ namespace DTAClient.DXGUI
             CopyErrorLog(ProgramConstants.ClientUserFilesPath + "GameCrashLogs", "EXCEPT.TXT", dtn);
             CopySyncErrorLogs(ProgramConstants.ClientUserFilesPath + "SyncErrorLogs", dtn);
 
-            if (GameProcessLogic.INIPreprocessingFailed)
+            if (!GameClass.IsGraphicsDeviceLost && GameProcessLogic.INIPreprocessingFailed)
             {
                 XNAMessageBox.Show(WindowManager, "INI preprocessing wasn't completed",
                     "INI preprocessing failed before launching the previous game session." + Environment.NewLine + Environment.NewLine +

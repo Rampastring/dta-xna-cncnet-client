@@ -431,34 +431,24 @@ namespace DTAClient.Online
                     Logger.Log($"Attempting to ping {serverNames} ({serverIPAddress}).");
                     Server server = new Server(serverIPAddress.ToString(), serverNames, serverPorts);
 
-                    using (Ping ping = new Ping())
+                    try
                     {
-                        try
+                        using var ping = new Ping();
+                        PingReply reply = ping.Send(serverIPAddress, MAXIMUM_LATENCY);
+                        if (reply.Status == IPStatus.Success)
                         {
-                            PingReply pingReply = ping.Send(serverIPAddress, MAXIMUM_LATENCY);
-
-                            if (pingReply.Status == IPStatus.Success)
-                            {
-                                long pingInMs = pingReply.RoundtripTime;
-                                Logger.Log($"The latency in milliseconds to the server {serverNames} ({serverIPAddress}): {pingInMs}.");
-
-                                return new Tuple<Server, long>(server, pingInMs);
-                            }
-                            else
-                            {
-                                Logger.Log($"Failed to ping the server {serverNames} ({serverIPAddress}): " +
-                                    $"{Enum.GetName(typeof(IPStatus), pingReply.Status)}.");
-
-                                return new Tuple<Server, long>(server, long.MaxValue);
-                            }
+                            Logger.Log($"The latency in milliseconds to the server {serverNames} ({serverIPAddress}): {reply.RoundtripTime}.");
+                            return new Tuple<Server, long>(server, reply.RoundtripTime);
                         }
-                        catch (PingException ex)
-                        {
-                            Logger.Log($"Caught an exception when pinging {serverNames} ({serverIPAddress}) Lobby server: {ex.Message}");
 
-                            return new Tuple<Server, long>(server, long.MaxValue);
-                        }
+                        Logger.Log($"Failed to ping the server {serverNames} ({serverIPAddress}): {reply.Status}.");
                     }
+                    catch (Exception ex)
+                    {
+                        Logger.Log($"Caught an exception when pinging {serverNames} ({serverIPAddress}) Lobby server: {ex}");
+                    }
+
+                    return new Tuple<Server, long>(server, long.MaxValue);
                 });
 
                 pingTask.Start();

@@ -3,6 +3,9 @@ using System.Windows.Forms;
 using System.Diagnostics;
 using System.IO;
 using DTAClient.Domain;
+using DTAClient.DXGUI;
+using ClientGUI;
+using System.Runtime.InteropServices;
 using Rampastring.Tools;
 using ClientCore;
 using System.Security.AccessControl;
@@ -41,6 +44,7 @@ namespace DTAClient
         /// <param name="parameters">The client's startup parameters.</param>
         public static void Initialize(StartupParams parameters)
         {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             AppDomain.CurrentDomain.UnhandledException += new UnhandledExceptionEventHandler(HandleExcept);
 
             Environment.CurrentDirectory = ProgramConstants.GamePath;
@@ -85,7 +89,7 @@ namespace DTAClient
             Logger.Log("KABOOOOOOM!!! Info:");
             Logger.Log("Message: " + ex.Message);
             Logger.Log("Source: " + ex.Source);
-            Logger.Log("TargetSite.Name: " + ex.TargetSite.Name);
+            Logger.Log("TargetSite.Name: " + ex.TargetSite?.Name);
             Logger.Log("Stacktrace: " + ex.StackTrace);
             if (ex.InnerException != null)
             {
@@ -108,6 +112,22 @@ namespace DTAClient
             }
             catch { }
 
+            // The V3 bridge runs on background threads. The CLR exits when this handler returns.
+            if (GameProcessLogic.IsGameRunning)
+            {
+                Logger.Log("Keeping the client alive until the game exits so the tunnel can continue relaying traffic.");
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                    DisableProcessWindowsGhosting();
+
+                GameProcessLogic.WaitForGameProcessExit();
+            }
+
+            if (GameClass.IsGraphicsDeviceLostException(ex))
+            {
+                GameClass.ShowGraphicsDeviceLostError();
+                return;
+            }
+
             MessageBox.Show(string.Format("{0} has crashed. Error message:" + Environment.NewLine + Environment.NewLine +
                 ex.Message + Environment.NewLine + Environment.NewLine + (crashLogCopied ?
                 "A crash log has been saved to the following file: " + Environment.NewLine + Environment.NewLine +
@@ -118,6 +138,10 @@ namespace DTAClient
                 MainClientConstants.SUPPORT_URL_SHORT),
                 "KABOOOOOOOM", MessageBoxButtons.OK);
         }
+
+        [DllImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern void DisableProcessWindowsGhosting();
 
         private static void CheckPermissions()
         {

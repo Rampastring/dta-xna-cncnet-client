@@ -1,5 +1,6 @@
 ﻿using ClientCore;
 using ClientCore.CnCNet5;
+using ClientGUI;
 using DTAClient.Domain;
 using DTAClient.DXGUI.Generic;
 using Microsoft.Xna.Framework;
@@ -39,6 +40,9 @@ namespace DTAClient.DXGUI
 
         private static GraphicsDeviceManager graphics;
         ContentManager content;
+        private WindowManager wm;
+        private DateTime? graphicsDeviceLostExitTime;
+        internal static bool IsGraphicsDeviceLost { get; private set; }
 
         protected override void Initialize()
         {
@@ -108,7 +112,7 @@ namespace DTAClient.DXGUI
 
             InitializeUISettings();
 
-            WindowManager wm = new WindowManager(this, graphics);
+            wm = new WindowManager(this, graphics);
             wm.Initialize(content, ProgramConstants.GetBaseResourcePath());
 
             SetGraphicsMode(wm);
@@ -154,6 +158,109 @@ namespace DTAClient.DXGUI
             wm.AddAndInitializeControl(ls);
             ls.ClientRectangle = new Rectangle((wm.RenderResolutionX - ls.Width) / 2,
                 (wm.RenderResolutionY - ls.Height) / 2, ls.Width, ls.Height);
+        }
+
+        internal static bool IsGraphicsDeviceLostException(Exception exception)
+        {
+            for (var ex = exception; ex != null; ex = ex.InnerException)
+            {
+                switch (ex.HResult)
+                {
+                    case unchecked((int)0x887A0005): // DXGI_ERROR_DEVICE_REMOVED
+                    case unchecked((int)0x887A0006): // DXGI_ERROR_DEVICE_HUNG
+                    case unchecked((int)0x887A0007): // DXGI_ERROR_DEVICE_RESET
+                    case unchecked((int)0x887A0020): // DXGI_ERROR_DRIVER_INTERNAL_ERROR
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        protected override void Update(GameTime gameTime)
+        {
+#if !XNA && !WINDOWSGL
+            // MonoGame can keep drawing without reporting the loss until the window is restored.
+            if (!IsGraphicsDeviceLost && GraphicsDevice?.Handle is SharpDX.Direct3D11.Device device)
+            {
+                var reason = device.DeviceRemovedReason;
+                if (reason.Failure)
+                    OnGraphicsDeviceLost(reason.ToString());
+            }
+#endif
+            try
+            {
+                base.Update(gameTime);
+            }
+            catch (Exception ex) when (IsGraphicsDeviceLostException(ex))
+            {
+                OnGraphicsDeviceLost(ex.ToString());
+            }
+
+            if (IsGraphicsDeviceLost)
+                ExitAfterGraphicsDeviceLoss();
+        }
+
+        protected override bool BeginDraw() => !IsGraphicsDeviceLost && base.BeginDraw();
+
+        protected override void Draw(GameTime gameTime)
+        {
+            try
+            {
+                base.Draw(gameTime);
+            }
+            catch (Exception ex) when (IsGraphicsDeviceLostException(ex))
+            {
+                OnGraphicsDeviceLost(ex.ToString());
+            }
+        }
+
+        protected override void EndDraw()
+        {
+            // A device loss during Draw can leave a render target bound.
+            if (!IsGraphicsDeviceLost)
+                base.EndDraw();
+        }
+
+        private static void OnGraphicsDeviceLost(string reason)
+        {
+            if (IsGraphicsDeviceLost)
+                return;
+
+            IsGraphicsDeviceLost = true;
+            Logger.Log("Graphics device lost. Rendering stopped. " + reason);
+        }
+
+        private void ExitAfterGraphicsDeviceLoss()
+        {
+            if (GameProcessLogic.IsGameRunning)
+            {
+                // Keep relaying game traffic and allow the queued exit callbacks to finish afterward.
+                graphicsDeviceLostExitTime = DateTime.UtcNow.AddSeconds(5);
+                return;
+            }
+
+            if (DateTime.UtcNow < graphicsDeviceLostExitTime)
+                return;
+
+            ShowGraphicsDeviceLostError();
+            try
+            {
+                wm.CloseGame();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log("Error closing the client after graphics device loss: " + ex);
+            }
+
+            // Disposing graphics resources on the lost device can throw again.
+            Environment.Exit(0);
+        }
+
+        internal static void ShowGraphicsDeviceLostError()
+        {
+            MessageBox.Show("Your graphics driver was reset. Please restart the client.",
+                "Client needs restarting", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         private void InitializeUISettings()

@@ -301,20 +301,19 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
         /// </summary>
         public PingValue MeasurePing()
         {
-            using (Ping p = new Ping())
+            try
             {
-                try
-                {
-                    PingReply reply = p.Send(IPAddress.Parse(Address), PING_TIMEOUT);
-                    return reply.Status == IPStatus.Success
-                        ? PingValue.FromMs(Convert.ToInt32(reply.RoundtripTime))
-                        : PingValue.Unknown;
-                }
-                catch (PingException ex)
-                {
-                    Logger.Log($"Caught an exception when pinging {Name} tunnel server: {ex.ToString()}");
-                    return PingValue.Unknown;
-                }
+                using var ping = new Ping();
+                PingReply reply = ping.Send(IPAddress.Parse(Address), PING_TIMEOUT);
+                return reply.Status == IPStatus.Success
+                    ? PingValue.FromMs(Convert.ToInt32(reply.RoundtripTime))
+                    : PingValue.Unknown;
+            }
+            catch (Exception ex)
+            {
+                // Wine/Mono can report an unavailable ICMP socket outside of PingException.
+                Logger.Log($"Caught an exception when pinging {Name} tunnel server: {ex}");
+                return PingValue.Unknown;
             }
         }
 

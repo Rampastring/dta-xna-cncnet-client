@@ -22,7 +22,12 @@ namespace ClientGUI
 
         public static bool INIPreprocessingFailed = false;
 
-        public static bool IsGameRunning = false;
+        private static readonly ManualResetEventSlim gameProcessExited = new ManualResetEventSlim(true);
+
+        public static bool IsGameRunning => !gameProcessExited.IsSet;
+
+        // The process exit callback signals this even when the UI thread cannot run.
+        public static void WaitForGameProcessExit() => gameProcessExited.Wait();
 
         /// <summary>
         /// Starts the main game process.
@@ -92,13 +97,14 @@ namespace ClientGUI
             dtaProcess.Exited += new EventHandler(Process_Exited);
             Logger.Log("Launch executable: " + dtaProcess.StartInfo.FileName);
             Logger.Log("Launch arguments: " + dtaProcess.StartInfo.Arguments);
+            gameProcessExited.Reset();
             try
             {
                 dtaProcess.Start();
-                Logger.Log("GameProcessLogic: Process started.");
             }
             catch (Exception ex)
             {
+                gameProcessExited.Set();
                 Logger.Log("Error launching " + gameExecutableName + ": " + ex.Message);
                 MessageBox.Show("Error launching " + gameExecutableName + ". Please check that your anti-virus isn't blocking the CnCNet Client. " +
                     "You can also try running the client as an administrator." + Environment.NewLine + Environment.NewLine + "You are unable to participate in this match." +
@@ -108,7 +114,7 @@ namespace ClientGUI
                 return;
             }
 
-            IsGameRunning = true;
+            Logger.Log("GameProcessLogic: Process started.");
             GameProcessStarted?.Invoke();
 
             Logger.Log("Waiting for qres.dat or " + gameExecutableName + " to exit.");
@@ -116,8 +122,8 @@ namespace ClientGUI
 
         static void Process_Exited(object sender, EventArgs e)
         {
+            gameProcessExited.Set();
             Logger.Log("GameProcessLogic: Process exited.");
-            IsGameRunning = false;
             Process proc = (Process)sender;
             proc.Exited -= Process_Exited;
             proc.Dispose();

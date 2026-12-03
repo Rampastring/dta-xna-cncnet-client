@@ -194,21 +194,20 @@ namespace DTAClient.Domain.Multiplayer.LAN
 
         public void UpdatePing(WindowManager wm)
         {
-            using (Ping p = new Ping())
+            try
             {
-                try
-                {
-                    PingReply reply = p.Send(System.Net.IPAddress.Parse(IPAddress), LAN_PING_TIMEOUT);
-                    if (reply.Status == IPStatus.Success)
-                        Ping = Convert.ToInt32(reply.RoundtripTime);
-
-                    wm.AddCallback(PlayerPinged, this, EventArgs.Empty);
-                }
-                catch (PingException ex)
-                {
-                    Logger.Log($"Caught an exception when pinging {Name} LAN player: {ex.Message}");
-                }
+                using var ping = new Ping();
+                PingReply reply = ping.Send(System.Net.IPAddress.Parse(IPAddress), LAN_PING_TIMEOUT);
+                if (reply.Status == IPStatus.Success)
+                    Ping = Convert.ToInt32(reply.RoundtripTime);
             }
+            catch (Exception ex)
+            {
+                Logger.Log($"Caught an exception when pinging {Name} LAN player: {ex}");
+                return;
+            }
+
+            wm.AddCallback(PlayerPinged, this, EventArgs.Empty);
         }
     }
 }

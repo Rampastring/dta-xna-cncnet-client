@@ -144,7 +144,26 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private string gameFilesHash;
 
-        private List<string> hostUploadedMaps = new List<string>();
+        private enum MapDownloadState
+        {
+            None,
+            AwaitingConfirmation,
+            Downloading,
+            WaitingForUpload,
+            Retrying,
+            Failed
+        }
+
+        private enum HostMapUploadState
+        {
+            Unknown,
+            Available,
+            Failed
+        }
+
+        private readonly HashSet<string> attemptedMapUploads = new HashSet<string>();
+        private MapDownloadState mapDownloadState;
+        private HostMapUploadState hostMapUploadState;
 
         private MapSharingConfirmationPanel mapSharingConfirmationPanel;
 
@@ -537,6 +556,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             tunnelSelectionWindow.Disable();
             negotiationStatusPanel.Disable();
+            ResetMapDownload();
+            lastMapSHA1 = null;
+            lastGameMode = null;
+            attemptedMapUploads.Clear();
             if (channel != null)
                 tunnelSession.Clear();
 
@@ -1224,6 +1247,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             GameMode currentGameMode = GameMode;
             Map currentMap = Map;
 
+            if (lastMapSHA1 != mapSHA1 || isMapOfficial)
+                ResetMapDownload();
+
             lastGameMode = gameMode;
             lastMapSHA1 = mapSHA1;
 
@@ -1233,7 +1259,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 ChangeMap(null, null);
 
                 if (!isMapOfficial)
-                    RequestMap(mapSHA1);
+                    RequestMap();
                 else
                     ShowOfficialMapMissingMessage(mapSHA1);
             }
@@ -1246,7 +1272,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     ChangeMap(null, null);
 
                     if (!isMapOfficial)
-                        RequestMap(mapSHA1);
+                        RequestMap();
                     else
                         ShowOfficialMapMissingMessage(mapSHA1);
                 }
@@ -1365,15 +1391,20 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             RandomSeed = randomSeed;
         }
 
-        private void RequestMap(string mapSHA1)
+        private void RequestMap()
         {
             if (UserINISettings.Instance.EnableMapSharing)
             {
+                if (mapDownloadState != MapDownloadState.None)
+                    return;
+
+                mapDownloadState = MapDownloadState.AwaitingConfirmation;
                 AddNotice("The game host has selected a map that doesn't exist on your installation.");
                 mapSharingConfirmationPanel.ShowForMapDownload();
             }
             else
             {
+                ResetMapDownload();
                 AddNotice("The game host has selected a map that doesn't exist on your installation. " +
                     "Because you've disabled map sharing, it cannot be transferred. The game host needs " +
                     "to change the map or you will be unable to participate in the match.");
@@ -1391,15 +1422,46 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void MapSharingConfirmationPanel_MapDownloadConfirmed(object sender, EventArgs e)
         {
-            Logger.Log("Map sharing confirmed.");
+            if (mapDownloadState != MapDownloadState.AwaitingConfirmation)
+                return;
+
+            if (!CanDownloadSelectedMap(lastMapSHA1))
+            {
+                ResetMapDownload();
+                return;
+            }
+
             AddNotice("Attempting to download map.");
+            StartMapDownload(retry: false);
+        }
+
+        private bool CanDownloadSelectedMap(string sha1) =>
+            channel != null && !IsHost && Map == null && lastMapSHA1 == sha1 &&
+            UserINISettings.Instance.EnableMapSharing;
+
+        private bool IsDownloadingSelectedMap(string sha1) =>
+            (mapDownloadState == MapDownloadState.Downloading || mapDownloadState == MapDownloadState.Retrying) &&
+            CanDownloadSelectedMap(sha1);
+
+        private void StartMapDownload(bool retry)
+        {
+            mapDownloadState = retry ? MapDownloadState.Retrying : MapDownloadState.Downloading;
             mapSharingConfirmationPanel.SetDownloadingStatus();
             MapSharer.DownloadMap(lastMapSHA1, localGame);
         }
 
+        private void ResetMapDownload()
+        {
+            mapDownloadState = MapDownloadState.None;
+            hostMapUploadState = HostMapUploadState.Unknown;
+            mapSharingConfirmationPanel.Disable();
+        }
+
         protected override void ChangeMap(GameMode gameMode, Map map)
         {
-            mapSharingConfirmationPanel.Disable();
+            if (map != null)
+                ResetMapDownload();
+
             base.ChangeMap(gameMode, map);
         }
 
@@ -1942,51 +2004,62 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         #region CnCNet map sharing
 
-        private void MapSharer_MapDownloadFailed(object sender, SHA1EventArgs e) 
-            => WindowManager.AddCallback(new Action<SHA1EventArgs>(MapSharer_HandleMapDownloadFailed), e);
+        private void MapSharer_MapDownloadFailed(object sender, MapSharingHashEventArgs e) 
+            => WindowManager.AddCallback(new Action<MapSharingHashEventArgs>(MapSharer_HandleMapDownloadFailed), e);
 
-        private void MapSharer_HandleMapDownloadFailed(SHA1EventArgs e)
+        private void MapSharer_HandleMapDownloadFailed(MapSharingHashEventArgs e)
         {
-            // If the host has already uploaded the map, we shouldn't request them to re-upload it
-            if (hostUploadedMaps.Contains(e.SHA1))
-            {
-                AddNotice("Download of the custom map failed. The host needs to change the map or you will be unable to participate in this match.");
-                mapSharingConfirmationPanel.SetFailedStatus();
-
-                channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+            if (!IsDownloadingSelectedMap(e.SHA1))
                 return;
+
+            if (mapDownloadState == MapDownloadState.Downloading && e.MapNotFound)
+            {
+                if (hostMapUploadState == HostMapUploadState.Available)
+                {
+                    StartMapDownload(retry: true);
+                    return;
+                }
+
+                if (hostMapUploadState == HostMapUploadState.Unknown)
+                {
+                    mapDownloadState = MapDownloadState.WaitingForUpload;
+                    AddNotice("Requesting the game host to upload the map to the CnCNet map database.");
+                    channel.SendCTCPMessage(MAP_SHARING_UPLOAD_REQUEST + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                    return;
+                }
             }
 
-            AddNotice("Requesting the game host to upload the map to the CnCNet map database.");
-
-            channel.SendCTCPMessage(MAP_SHARING_UPLOAD_REQUEST + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+            FailMapDownload(e.SHA1);
         }
 
-        private void MapSharer_MapDownloadComplete(object sender, SHA1EventArgs e) =>
-            WindowManager.AddCallback(new Action<SHA1EventArgs>(MapSharer_HandleMapDownloadComplete), e);
+        private void MapSharer_MapDownloadComplete(object sender, MapSharingHashEventArgs e) =>
+            WindowManager.AddCallback(new Action<MapSharingHashEventArgs>(MapSharer_HandleMapDownloadComplete), e);
 
-        private void MapSharer_HandleMapDownloadComplete(SHA1EventArgs e)
+        private void MapSharer_HandleMapDownloadComplete(MapSharingHashEventArgs e)
         {
             Logger.Log("Map " + e.SHA1 + " downloaded, parsing.");
             string mapPath = "Maps/Custom/" + e.SHA1;
             Map map = MapLoader.LoadCustomMap(mapPath, out string returnMessage);
-            if (map != null)
-            {
-                AddNotice(returnMessage);
-                if (lastMapSHA1 == e.SHA1)
-                {
-                    Map = map;
-                    GameMode = GameModes.Find(gm => gm.UIName == lastGameMode);
-                    ChangeMap(GameMode, Map);
-                }
-            }
-            else
+            if (!IsDownloadingSelectedMap(e.SHA1))
+                return;
+
+            if (map == null)
             {
                 AddNotice(returnMessage, Color.Red);
-                AddNotice("Transfer of the custom map failed. The host needs to change the map or you will be unable to participate in this match.");
-                mapSharingConfirmationPanel.SetFailedStatus();
-                channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + e.SHA1, QueuedMessageType.SYSTEM_MESSAGE, 9);
+                FailMapDownload(e.SHA1);
+                return;
             }
+
+            AddNotice(returnMessage);
+            ChangeMap(GameModes.Find(gm => gm.Name == lastGameMode), map);
+        }
+
+        private void FailMapDownload(string sha1)
+        {
+            mapDownloadState = MapDownloadState.Failed;
+            AddNotice("Download of the custom map failed. The host needs to change the map or you will be unable to participate in this match.");
+            mapSharingConfirmationPanel.SetFailedStatus();
+            channel.SendCTCPMessage(MAP_SHARING_FAIL_MESSAGE + " " + sha1, QueuedMessageType.SYSTEM_MESSAGE, 9);
         }
 
         private void MapSharer_MapUploadFailed(object sender, MapEventArgs e) =>
@@ -1994,9 +2067,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void MapSharer_HandleMapUploadFailed(MapEventArgs e)
         {
-            Map map = e.Map;
+            if (channel == null || !IsHost)
+                return;
 
-            hostUploadedMaps.Add(map.SHA1);
+            Map map = e.Map;
+            attemptedMapUploads.Add(map.SHA1);
 
             AddNotice("Uploading map " + map.Name + " to the CnCNet map database failed.");
             if (map == Map)
@@ -2011,7 +2086,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void MapSharer_HandleMapUploadComplete(MapEventArgs e)
         {
-            hostUploadedMaps.Add(e.Map.SHA1);
+            if (channel == null || !IsHost)
+                return;
+
+            attemptedMapUploads.Add(e.Map.SHA1);
 
             AddNotice("Uploading map " + e.Map.Name + " to the CnCNet map database complete.");
             if (e.Map == Map)
@@ -2030,7 +2108,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (!MapSharer.IsValidMapSHA1(mapSHA1))
                 return;
 
-            if (hostUploadedMaps.Contains(mapSHA1))
+            if (attemptedMapUploads.Contains(mapSHA1))
             {
                 Logger.Log("HandleMapUploadRequest: Map " + mapSHA1 + " is already uploaded!");
                 return;
@@ -2083,15 +2161,17 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             if (sender == hostName)
             {
+                if (mapDownloadState == MapDownloadState.None || !CanDownloadSelectedMap(sha1) ||
+                    hostMapUploadState == HostMapUploadState.Failed)
+                    return;
+
+                hostMapUploadState = HostMapUploadState.Failed;
                 AddNotice("The game host failed to upload the map to the CnCNet map database.");
-
-                hostUploadedMaps.Add(sha1);
-
-                if (lastMapSHA1 == sha1 && Map == null)
+                if (mapDownloadState == MapDownloadState.WaitingForUpload)
                 {
-                    AddNotice("The game host needs to change the map or you won't be able to participate in this match.");
+                    mapDownloadState = MapDownloadState.Failed;
+                    mapSharingConfirmationPanel.SetFailedStatus();
                 }
-
                 return;
             }
 
@@ -2112,16 +2192,15 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void HandleMapDownloadRequest(string sender, string sha1)
         {
-            if (sender != hostName || !MapSharer.IsValidMapSHA1(sha1))
-                return;
-
-            hostUploadedMaps.Add(sha1);
-
-            if (lastMapSHA1 == sha1 && Map == null)
+            if (sender != hostName || !MapSharer.IsValidMapSHA1(sha1) || !CanDownloadSelectedMap(sha1) ||
+                mapDownloadState == MapDownloadState.None || mapDownloadState == MapDownloadState.Failed)
             {
-                Logger.Log("The game host has uploaded the map into the database. Re-attempting download...");
-                MapSharer.DownloadMap(sha1, localGame);
+                return;
             }
+
+            hostMapUploadState = HostMapUploadState.Available;
+            if (mapDownloadState == MapDownloadState.WaitingForUpload)
+                StartMapDownload(retry: true);
         }
 
         private void HandleMapSharingBlockedMessage(string sender)

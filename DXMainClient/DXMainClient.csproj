@@ -291,7 +291,7 @@
     <Compile Include="Domain\Multiplayer\LAN\ServerStringCommandHandler.cs" />
     <Compile Include="Domain\Multiplayer\MapPreviewExtractor.cs" />
     <Compile Include="Domain\Multiplayer\SavedGamePlayer.cs" />
-    <Compile Include="Domain\Multiplayer\CnCNet\SHA1EventArgs.cs" />
+    <Compile Include="Domain\Multiplayer\CnCNet\MapSharingHashEventArgs.cs" />
     <Compile Include="Domain\Multiplayer\GenericHostedGame.cs" />
     <Compile Include="Domain\Multiplayer\LAN\LANColor.cs" />
     <Compile Include="Domain\Multiplayer\LAN\HostedLANGame.cs" />

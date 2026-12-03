@@ -52,7 +52,8 @@ namespace DTAClient.DXGUI.Multiplayer
         public void UpdateUserInfo(ChannelUser user)
         {
             XNAListBoxItem item = Items.Find(x => x.Tag == user);
-            UpdateItemInfo(user, item);
+            if (item != null)
+                UpdateItemInfo(user, item);
         }
 
         public override void Draw(GameTime gameTime)
@@ -143,16 +144,17 @@ namespace DTAClient.DXGUI.Multiplayer
         {
             item.Tag = user;
 
+            string name = user.IsAdmin ? user.IRCUser.Name + " (Admin)" : user.IRCUser.Name;
+            if (item.Text != name)
+                item.Text = name;
+
             if (user.IsAdmin)
             {
-                item.Text = user.IRCUser.Name + " (Admin)";
                 item.TextColor = Color.Red;
                 item.Texture = adminGameIcon;
             }
             else
             {
-                item.Text = user.IRCUser.Name;
-
                 if (user.IRCUser.GameID < 0 || user.IRCUser.GameID >= gameCollection.GameList.Count)
                     item.Texture = unknownGameIcon;
                 else

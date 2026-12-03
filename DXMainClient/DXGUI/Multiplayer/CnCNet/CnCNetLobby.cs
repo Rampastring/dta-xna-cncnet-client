@@ -1184,6 +1184,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                 currentChatChannel.UserLeft -= RefreshPlayerList;
                 currentChatChannel.UserQuitIRC -= RefreshPlayerList;
                 currentChatChannel.UserKicked -= RefreshPlayerList;
+                currentChatChannel.UserNameChanged -= RefreshPlayerList;
                 currentChatChannel.UserListReceived -= RefreshPlayerList;
                 currentChatChannel.MessageAdded -= CurrentChatChannel_MessageAdded;
                 currentChatChannel.UserGameIndexUpdated -= CurrentChatChannel_UserGameIndexUpdated;
@@ -1200,6 +1201,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             currentChatChannel.UserLeft += RefreshPlayerList;
             currentChatChannel.UserQuitIRC += RefreshPlayerList;
             currentChatChannel.UserKicked += RefreshPlayerList;
+            currentChatChannel.UserNameChanged += RefreshPlayerList;
             currentChatChannel.UserListReceived += RefreshPlayerList;
             currentChatChannel.MessageAdded += CurrentChatChannel_MessageAdded;
             currentChatChannel.UserGameIndexUpdated += CurrentChatChannel_UserGameIndexUpdated;
@@ -1222,8 +1224,7 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
 
         private void RefreshPlayerList(object sender, EventArgs e)
         {
-            string selectedUserName = lbPlayerList.SelectedItem == null ?
-                string.Empty : lbPlayerList.SelectedItem.Text;
+            IRCUser selectedUser = (lbPlayerList.SelectedItem?.Tag as ChannelUser)?.IRCUser;
 
             lbPlayerList.Clear();
 
@@ -1237,10 +1238,10 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
                 current = current.Next;
             }
 
-            if (selectedUserName != string.Empty)
+            if (selectedUser != null)
             {
                 lbPlayerList.SelectedIndex = lbPlayerList.Items.FindIndex(
-                    i => i.Text == selectedUserName);
+                    item => ((ChannelUser)item.Tag).IRCUser == selectedUser);
             }
         }
 
@@ -1255,16 +1256,8 @@ namespace DTAClient.DXGUI.Multiplayer.CnCNet
             lbPlayerList.UpdateUserInfo(user);
         }
 
-        private void CurrentChatChannel_UserGameIndexUpdated(object sender, ChannelUserEventArgs e)
-        {
-            var ircUser = e.User.IRCUser;
-            var item = lbPlayerList.Items.Find(i => i.Text.StartsWith(ircUser.Name));
-
-            if (ircUser.GameID < 0 || ircUser.GameID >= gameCollection.GameList.Count)
-                item.Texture = unknownGameIcon;
-            else
-                item.Texture = gameCollection.GameList[ircUser.GameID].Texture;
-        }
+        private void CurrentChatChannel_UserGameIndexUpdated(object sender, ChannelUserEventArgs e) =>
+            lbPlayerList.UpdateUserInfo(e.User);
 
         private void AddMessageToChat(ChatMessage message)
         {

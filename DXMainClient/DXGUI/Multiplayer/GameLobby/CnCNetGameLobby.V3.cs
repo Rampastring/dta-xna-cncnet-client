@@ -126,7 +126,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             tunnelSession.BeginHostLaunch(() =>
             {
-                if (!Locked)
+                if (!Locked || !CanLaunchWithCurrentRoster())
                     return;
 
                 string payload = tunnelSession.Negotiator.GenerateV3StartPayload();
@@ -142,7 +142,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         private void NonHostLaunchGameV3(string sender, string message)
         {
             if (sender != hostName || !tunnelSession.CanAcceptStart || IsHost || ProgramConstants.IsInGame || !tunnelSession.UsesV3 ||
-                tunnelHandler.GameTunnelBridge?.IsRunning == true)
+                tunnelHandler.GameTunnelBridge?.IsRunning == true || !CanLaunchWithCurrentRoster())
                 return;
 
             int separator = message.IndexOf(';');

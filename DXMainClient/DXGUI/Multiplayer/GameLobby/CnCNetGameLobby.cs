@@ -832,6 +832,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// </summary>
         protected override void HostLaunchGame()
         {
+            if (!CanLaunchWithCurrentRoster())
+                return;
+
             if (tunnelSession.UsesV3)
             {
                 HostLaunchGameV3();
@@ -1044,98 +1047,104 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// </summary>
         private void ApplyPlayerOptions(string sender, string message)
         {
-            if (sender != hostName)
+            if (IsHost || channel == null || sender != hostName ||
+                !TryParsePlayerOptions(message, out var players, out var aiPlayers))
+            {
                 return;
+            }
 
             Players.Clear();
+            Players.AddRange(players);
             AIPlayers.Clear();
-
-            string[] parts = message.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
-            for (int i = 0; i < parts.Length;)
-            {
-                PlayerInfo pInfo = new PlayerInfo();
-
-                string pName = parts[i];
-                int converted = Conversions.IntFromString(pName, -1);
-
-                if (converted > -1)
-                {
-                    pInfo.IsAI = true;
-                    pInfo.AILevel = converted;
-                    pInfo.Name = AILevelToName(converted);
-                }
-                else
-                {
-                    pInfo.Name = pName;
-
-                    // If we can't find the player from the channel user list,
-                    // ignore the player
-                    // They've either left the channel or got kicked before the 
-                    // player options message reached us
-                    if (channel.Users.Find(pName) == null)
-                    {
-                        i += HUMAN_PLAYER_OPTIONS_LENGTH;
-                        continue;
-                    }
-                }
-
-                if (parts.Length <= i + 1)
-                    return;
-
-                int playerOptions = Conversions.IntFromString(parts[i + 1], -1);
-                if (playerOptions == -1)
-                    return;
-
-                byte[] byteArray = BitConverter.GetBytes(playerOptions);
-
-                int team = byteArray[0];
-                int start = byteArray[1];
-                int color = byteArray[2];
-                int side = byteArray[3];
-
-                if (side < 0 || side > SideCount + RandomSelectorCount)
-                    return;
-
-                if (color < 0 || color > MPColors.Count)
-                    return;
-
-                if (start < 0 || start > MAX_PLAYER_COUNT)
-                    return;
-
-                if (team < 0 || team > 4)
-                    return;
-
-                pInfo.TeamId = byteArray[0];
-                pInfo.StartingLocation = byteArray[1];
-                pInfo.ColorId = byteArray[2];
-                pInfo.SideId = byteArray[3];
-
-                if (pInfo.IsAI)
-                {
-                    pInfo.Ready = true;
-                    AIPlayers.Add(pInfo);
-                    i += AI_PLAYER_OPTIONS_LENGTH;
-                }
-                else
-                {
-                    if (parts.Length <= i + 2)
-                        return;
-
-                    int readyStatus = Conversions.IntFromString(parts[i + 2], -1);
-
-                    if (readyStatus == -1)
-                        return;
-
-                    pInfo.Ready = readyStatus > 0;
-                    pInfo.AutoReady = readyStatus > 1;
-
-                    Players.Add(pInfo);
-                    i += HUMAN_PLAYER_OPTIONS_LENGTH;
-                }
-            }
+            AIPlayers.AddRange(aiPlayers);
 
             tunnelSession.UpdatePlayers();
             CopyPlayerDataToUI();
+        }
+
+        private bool TryParsePlayerOptions(string message, out List<PlayerInfo> players, out List<PlayerInfo> aiPlayers)
+        {
+            players = new List<PlayerInfo>();
+            aiPlayers = new List<PlayerInfo>();
+            if (string.IsNullOrEmpty(message))
+                return false;
+
+            string[] parts = message.Split(';');
+            int partCount = parts.Length;
+            // The sender writes a separator after the last record.
+            if (parts[partCount - 1].Length == 0)
+                partCount--;
+
+            var playerNames = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0, recordCount = 0; i < partCount; recordCount++)
+            {
+                string name = parts[i];
+                if (recordCount >= MAX_PLAYER_COUNT || name.Length == 0)
+                    return false;
+
+                bool isAI = int.TryParse(name, out int aiLevel);
+                if (isAI)
+                {
+                    if (aiLevel < 0 || aiLevel >= ProgramConstants.AI_LEVEL_COUNT)
+                        return false;
+                }
+                else if (char.IsDigit(name[0]) || name[0] == '-' || name[0] == '+')
+                {
+                    // A numeric record that failed integer parsing cannot be a nickname.
+                    return false;
+                }
+
+                int recordLength = isAI ? AI_PLAYER_OPTIONS_LENGTH : HUMAN_PLAYER_OPTIONS_LENGTH;
+                if (partCount - i < recordLength || !int.TryParse(parts[i + 1], out int options))
+                    return false;
+
+                int readyStatus = 1;
+                if (!isAI && (!int.TryParse(parts[i + 2], out readyStatus) || readyStatus < 0 || readyStatus > 2))
+                    return false;
+
+                const int maxTeams = 4;
+                byte[] fields = BitConverter.GetBytes(options);
+                if (fields[0] > maxTeams || fields[1] > MAX_PLAYER_COUNT || fields[2] > MPColors.Count ||
+                    fields[3] > SideCount + RandomSelectorCount)
+                {
+                    return false;
+                }
+
+                i += recordLength;
+
+                var player = new PlayerInfo
+                {
+                    TeamId = fields[0],
+                    StartingLocation = fields[1],
+                    ColorId = fields[2],
+                    SideId = fields[3],
+                    IsAI = isAI,
+                    Ready = readyStatus > 0,
+                    AutoReady = readyStatus == 2
+                };
+
+                if (isAI)
+                {
+                    player.AILevel = aiLevel;
+                    player.Name = AILevelToName(aiLevel);
+                    aiPlayers.Add(player);
+                }
+                else
+                {
+                    // The client may have received a PART or KICK before this roster arrived.
+                    ChannelUser channelUser = channel.Users.Find(name);
+                    if (channelUser == null)
+                        continue;
+
+                    player.Name = channelUser.IRCUser.Name;
+                    if (!playerNames.Add(player.Name))
+                        return false;
+
+                    players.Add(player);
+                }
+            }
+
+            return playerNames.Contains(ProgramConstants.PLAYERNAME);
         }
 
         /// <summary>
@@ -1500,11 +1509,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// </summary>
         private void NonHostLaunchGame(string sender, string message)
         {
-            if (tunnelSession.UsesV3 || !tunnelSession.CanAcceptStart || ProgramConstants.IsInGame)
+            if (sender != hostName || IsHost || ProgramConstants.IsInGame ||
+                tunnelSession.UsesV3 || !tunnelSession.CanAcceptStart || !CanLaunchWithCurrentRoster())
+            {
                 return;
-
-            if (sender != hostName)
-                return;
+            }
 
             string[] parts = message.Split(';');
 
@@ -1541,6 +1550,36 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             }
 
             StartGame();
+        }
+
+        private bool CanLaunchWithCurrentRoster()
+        {
+            if (FindLocalPlayer() == null)
+            {
+                AddNotice("Unable to start the game because your player is missing from the lobby roster.", Color.Red);
+                return false;
+            }
+
+            if (Players.Count + AIPlayers.Count > MAX_PLAYER_COUNT)
+            {
+                AddNotice("Unable to start the game because the lobby has too many players.", Color.Red);
+                return false;
+            }
+
+            if (Map == null || GameMode == null)
+            {
+                AddNotice("Unable to start the game because the selected map is unavailable.", Color.Red);
+                return false;
+            }
+
+            int randomColorCount = Players.Concat(AIPlayers).Count(player => player.ColorId == 0);
+            if (GetFreePlayerColors().Count < randomColorCount)
+            {
+                AddNotice("Unable to start the game because there are not enough available player colors.", Color.Red);
+                return false;
+            }
+
+            return true;
         }
 
         protected override void StartGame()

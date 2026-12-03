@@ -885,6 +885,24 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             return returnValue;
         }
 
+        protected List<int> GetFreePlayerColors()
+        {
+            var freeColors = new List<int>();
+            for (int i = 0; i < MPColors.Count; i++)
+                freeColors.Add(i);
+
+            if (Map.CoopInfo != null)
+            {
+                foreach (int colorIndex in Map.CoopInfo.DisallowedPlayerColors)
+                    freeColors.Remove(colorIndex);
+            }
+
+            foreach (PlayerInfo player in Players.Concat(AIPlayers))
+                freeColors.Remove(player.ColorId - 1); // The first color is Random.
+
+            return freeColors;
+        }
+
         /// <summary>
         /// Randomizes options of both human and AI players
         /// and returns the options as an array of PlayerHouseInfos.
@@ -902,24 +920,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             for (int i = 0; i < Players.Count; i++)
                 houseInfos[i].IsSpectator = Players[i].SideId == GetSpectatorSideIndex();
 
-            // Gather list of available colors
-
-            List<int> freeColors = new List<int>();
-
-            for (int cId = 0; cId < MPColors.Count; cId++)
-                freeColors.Add(cId);
-
-            if (Map.CoopInfo != null)
-            {
-                foreach (int colorIndex in Map.CoopInfo.DisallowedPlayerColors)
-                    freeColors.Remove(colorIndex);
-            }
-
-            foreach (PlayerInfo player in Players)
-                freeColors.Remove(player.ColorId - 1); // The first color is Random
-
-            foreach (PlayerInfo aiPlayer in AIPlayers)
-                freeColors.Remove(aiPlayer.ColorId - 1);
+            List<int> freeColors = GetFreePlayerColors();
 
             // Gather list of available starting locations
 

@@ -844,7 +844,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         protected virtual void GetReadyNotification()
         {
             AddNotice("The host wants to start the game but cannot because not all players are ready!");
-            if (!IsHost && !Players.Find(p => p.Name == ProgramConstants.PLAYERNAME).Ready)
+            if (!IsHost && FindLocalPlayer() is PlayerInfo localPlayer && !localPlayer.Ready)
                 sndGetReadySound.Play();
         }
 

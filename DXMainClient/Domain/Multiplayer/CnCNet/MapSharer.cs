@@ -33,10 +33,10 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
         private static readonly Queue<(string SHA1, string Game)> mapDownloadQueue = new Queue<(string SHA1, string Game)>();
         private static readonly object downloadLocker = new object();
         private static bool downloadWorkerRunning;
-        private volatile static List<Map> MapUploadQueue = new List<Map>();
-        private volatile static List<string> UploadedMaps = new List<string>();
-
-        private static readonly object locker = new object();
+        private static readonly Queue<(Map Map, string Game)> mapUploadQueue = new Queue<(Map Map, string Game)>();
+        private static readonly HashSet<(string SHA1, string Game)> uploadedMaps = new HashSet<(string SHA1, string Game)>();
+        private static readonly object uploadLocker = new object();
+        private static bool uploadWorkerRunning;
 
         private const string MAPDB_URL = "http://mapdb.cncnet.org/upload";
         private const int MAX_MAP_ARCHIVE_BYTES = 8 * 1024 * 1024;
@@ -49,75 +49,84 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
         /// <param name="myGame">The short name of the game that is being played (DTA, TI, MO, etc).</param>
         public static void UploadMap(Map map, string myGame)
         {
-            lock (locker)
+            var request = (Map: map, Game: myGame.ToLowerInvariant());
+            lock (uploadLocker)
             {
-                if (UploadedMaps.Contains(map.SHA1) || MapUploadQueue.Contains(map))
-                {
-                    Logger.Log("MapSharer: Already uploading map " + map.BaseFilePath + " - returning.");
+                if (uploadedMaps.Contains((map.SHA1, request.Game)) || mapUploadQueue.Contains(request))
                     return;
-                }
 
-                MapUploadQueue.Add(map);
-
-                if (MapUploadQueue.Count == 1)
+                mapUploadQueue.Enqueue(request);
+                if (!uploadWorkerRunning)
                 {
-                    ParameterizedThreadStart pts = new ParameterizedThreadStart(Upload);
-                    Thread thread = new Thread(pts);
-                    object[] mapAndGame = new object[2];
-                    mapAndGame[0] = map;
-                    mapAndGame[1] = myGame.ToLower();
-                    thread.Start(mapAndGame);
+                    new Thread(ProcessMapUploads).Start();
+                    uploadWorkerRunning = true;
                 }
             }
         }
 
-        private static void Upload(object mapAndGame)
+        private static void ProcessMapUploads()
         {
-            object[] mapGameArray = (object[])mapAndGame;
-
-            Map map = (Map)mapGameArray[0];
-            string myGameId = (string)mapGameArray[1];
-
-            MapUploadStarted?.Invoke(null, new MapEventArgs(map));
-
-            Logger.Log("MapSharer: Starting upload of " + map.BaseFilePath);
-
-            bool success = false;
-            string message = MapUpload(MAPDB_URL, map, myGameId, out success);
-
-            if (success)
+            while (true)
             {
-                MapUploadComplete?.Invoke(null, new MapEventArgs(map));
-
-                lock (locker)
+                (Map Map, string Game) request;
+                lock (uploadLocker)
                 {
-                    UploadedMaps.Add(map.SHA1);
+                    if (mapUploadQueue.Count == 0)
+                    {
+                        uploadWorkerRunning = false;
+                        return;
+                    }
+
+                    request = mapUploadQueue.Peek();
                 }
 
-                Logger.Log("MapSharer: Uploading map " + map.BaseFilePath + " completed succesfully.");
-            }
-            else
-            {
-                MapUploadFailed?.Invoke(null, new MapEventArgs(map));
-
-                Logger.Log("MapSharer: Uploading map " + map.BaseFilePath + " failed! Returned message: " + message);
-            }
-
-            lock (locker)
-            {
-                MapUploadQueue.Remove(map);
-
-                if (MapUploadQueue.Count > 0)
+                Map map = request.Map;
+                var args = new MapEventArgs(map);
+                try
                 {
-                    Map nextMap = MapUploadQueue[0];
+                    MapUploadStarted?.Invoke(null, args);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log("MapSharer: Upload start callback failed: " + ex.Message);
+                }
 
-                    object[] array = new object[2];
-                    array[0] = nextMap;
-                    array[1] = myGameId;
+                Logger.Log("MapSharer: Starting upload of " + map.BaseFilePath);
+                bool success;
+                string message;
+                try
+                {
+                    message = MapUpload(MAPDB_URL, map, request.Game, out success);
+                }
+                catch (Exception ex)
+                {
+                    success = false;
+                    message = ex.Message;
+                }
 
-                    Logger.Log("MapSharer: There are additional maps in the queue.");
+                lock (uploadLocker)
+                {
+                    mapUploadQueue.Dequeue();
+                    if (success)
+                        uploadedMaps.Add((map.SHA1, request.Game));
+                }
 
-                    Upload(array);
+                try
+                {
+                    if (success)
+                    {
+                        Logger.Log("MapSharer: Uploaded map " + map.BaseFilePath + ".");
+                        MapUploadComplete?.Invoke(null, args);
+                    }
+                    else
+                    {
+                        Logger.Log("MapSharer: Could not upload map " + map.BaseFilePath + ": " + message);
+                        MapUploadFailed?.Invoke(null, args);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Log("MapSharer: Upload result callback failed: " + ex.Message);
                 }
             }
         }
@@ -134,13 +143,18 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
 
             File.Copy(map.CompleteFilePath, ProgramConstants.GamePath + mapFileName);
 
-            CreateZipFile(mapFileName, zipFile);
-
             try
             {
-                File.Delete(ProgramConstants.GamePath + mapFileName);
+                CreateZipFile(mapFileName, zipFile);
             }
-            catch { }
+            finally
+            {
+                try
+                {
+                    File.Delete(ProgramConstants.GamePath + mapFileName);
+                }
+                catch { }
+            }
 
             // Upload the file to the URI. 
             // The 'UploadFile(uriString,fileName)' method implicitly uses HTTP POST method. 

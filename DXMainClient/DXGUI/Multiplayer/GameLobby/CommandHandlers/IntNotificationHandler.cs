@@ -16,17 +16,14 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby.CommandHandlers
 
         public override bool Handle(string sender, string message)
         {
-            if (message.StartsWith(CommandName))
-            {
-                string intPart = message.Substring(CommandName.Length + 1);
-                int value;
-                bool success = int.TryParse(intPart, out value);
+            if (message == null || !message.StartsWith(CommandName + " ", StringComparison.Ordinal))
+                return false;
 
-                action(sender, value, innerAction);
-                return true;
-            }
+            if (!int.TryParse(message.Substring(CommandName.Length + 1), out int value))
+                return false;
 
-            return false;
+            action(sender, value, innerAction);
+            return true;
         }
     }
 }

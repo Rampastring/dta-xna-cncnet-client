@@ -2105,43 +2105,23 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <param name="mapSHA1">The SHA1 of the requested map.</param>
         private void HandleMapUploadRequest(string sender, string mapSHA1)
         {
-            if (!MapSharer.IsValidMapSHA1(mapSHA1))
-                return;
+            Map map = Map;
 
-            if (attemptedMapUploads.Contains(mapSHA1))
+            if (!IsHost || channel == null || map == null || map.SHA1 != mapSHA1 ||
+                !MapSharer.IsValidMapSHA1(mapSHA1) || !Players.Any(player => player.Name == sender))
             {
-                Logger.Log("HandleMapUploadRequest: Map " + mapSHA1 + " is already uploaded!");
-                return;
-            }
-
-            Map map = null;
-
-            foreach (GameMode gm in GameModes)
-            {
-                map = gm.Maps.Find(m => m.SHA1 == mapSHA1);
-
-                if (map != null)
-                    break;
-            }
-
-            if (map == null)
-            {
-                Logger.Log("Unknown map upload request from " + sender + ": " + mapSHA1);
                 return;
             }
 
             if (map.Official)
             {
-                Logger.Log("HandleMapUploadRequest: Map is official, so skip request");
-
-                AddNotice(string.Format("{0} doesn't have the map '{1}' on their local installation. " + 
+                AddNotice(string.Format("{0} doesn't have the map '{1}' on their local installation. " +
                     "The map needs to be changed or {0} is unable to participate in the match.",
                     sender, map.Name));
-
                 return;
             }
 
-            if (!IsHost)
+            if (attemptedMapUploads.Contains(mapSHA1))
                 return;
 
             AddNotice(string.Format("{0} doesn't have the map '{1}' on their local installation. " +

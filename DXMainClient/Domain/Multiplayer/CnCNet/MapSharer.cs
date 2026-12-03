@@ -131,85 +131,32 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
             }
         }
 
-        private static string MapUpload(string _URL, Map map, string gameName, out bool success)
+        private static string MapUpload(string url, Map map, string gameName, out bool success)
         {
-            ServicePointManager.Expect100Continue = false;
-
-            string zipFile = ProgramConstants.GamePath + "Maps/Custom/" + map.SHA1 + ".zip";
-
-            if (File.Exists(zipFile)) File.Delete(zipFile);
-
-            string mapFileName = map.SHA1 + ".map";
-
-            File.Copy(map.CompleteFilePath, ProgramConstants.GamePath + mapFileName);
-
-            try
-            {
-                CreateZipFile(mapFileName, zipFile);
-            }
-            finally
-            {
-                try
-                {
-                    File.Delete(ProgramConstants.GamePath + mapFileName);
-                }
-                catch { }
-            }
-
-            // Upload the file to the URI. 
-            // The 'UploadFile(uriString,fileName)' method implicitly uses HTTP POST method. 
-
-            try
-            {
-                using (FileStream stream = File.Open(zipFile, FileMode.Open))
-                {
-                    List<FileToUpload> files = new List<FileToUpload>();
-                    //{
-                    //    new FileToUpload
-                    //    {
-                    //        Name = "file",
-                    //        Filename = Path.GetFileName(zipFile),
-                    //        ContentType = "mapZip",
-                    //        Stream = stream
-                    //    };
-                    //};
-
-                    FileToUpload file = new FileToUpload()
-                    {
-                        Name = "file",
-                        Filename = Path.GetFileName(zipFile),
-                        ContentType = "mapZip",
-                        Stream = stream
-                    };
-
-                    files.Add(file);
-
-                    NameValueCollection values = new NameValueCollection
-                {
-                    { "game", gameName.ToLower() },
-                };
-
-                    byte[] responseArray = UploadFiles(_URL, files, values);
-                    string response = Encoding.UTF8.GetString(responseArray);
-
-                    if (!response.Contains("Upload succeeded!"))
-                    {
-                        success = false;
-                        return response;
-                    }
-                    Logger.Log("MapSharer: Upload response: " + response);
-
-                    //MessageBox.Show((response));
-
-                    success = true;
-                    return String.Empty;
-                }
-            }
-            catch (Exception ex)
+            string sha1 = map.SHA1;
+            if (!IsValidMapSHA1(sha1))
             {
                 success = false;
-                return ex.Message;
+                return "Invalid map SHA1.";
             }
+
+            ServicePointManager.Expect100Continue = false;
+            using var archive = CreateMapUploadArchive(map, sha1);
+            var files = new List<FileToUpload>
+            {
+                new FileToUpload
+                {
+                    Name = "file",
+                    Filename = sha1 + ".zip",
+                    ContentType = "mapZip",
+                    Stream = archive
+                }
+            };
+            var values = new NameValueCollection { { "game", gameName } };
+
+            string response = Encoding.UTF8.GetString(UploadFiles(url, files, values));
+            success = response.Contains("Upload succeeded!");
+            return response;
         }
 
         private static void CopyStream(Stream input, Stream output)
@@ -290,12 +237,27 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
             //}
         }
 
-        private static void CreateZipFile(string file, string zipName)
+        private static FileStream CreateMapUploadArchive(Map map, string sha1)
         {
-            using (ZipFile zip = new ZipFile())
+            using var mapFile = File.OpenRead(map.CompleteFilePath);
+            string archivePath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+            var archive = new FileStream(archivePath, FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.None, 4096, FileOptions.DeleteOnClose);
+            try
             {
-                zip.AddFile(file);
-                zip.Save(zipName);
+                using (var zip = new ZipFile())
+                {
+                    zip.AddEntry(sha1 + MapLoader.MAP_FILE_EXTENSION, mapFile);
+                    zip.Save(archive);
+                }
+
+                archive.Position = 0;
+                return archive;
+            }
+            catch
+            {
+                archive.Dispose();
+                throw;
             }
         }
 

@@ -1,4 +1,5 @@
-﻿using System;
+﻿using ClientCore;
+using System;
 
 namespace DTAClient.Domain.Multiplayer.LAN
 {
@@ -13,10 +14,20 @@ namespace DTAClient.Domain.Multiplayer.LAN
 
         public override bool Handle(string message)
         {
-            if (!message.StartsWith(CommandName))
+            int separatorIndex = CommandName.Length;
+            if (message == null || message.Length <= separatorIndex + 1 || !message.StartsWith(CommandName, StringComparison.Ordinal))
                 return false;
 
-            action(message.Substring(CommandName.Length + 1));
+            // The game lobby uses the LAN data separator for return notifications.
+            char separator = message[separatorIndex];
+            if (separator != ' ' && separator != ProgramConstants.LAN_DATA_SEPARATOR)
+                return false;
+
+            string argument = message.Substring(separatorIndex + 1);
+            if (string.IsNullOrWhiteSpace(argument))
+                return false;
+
+            action(argument);
             return true;
         }
     }

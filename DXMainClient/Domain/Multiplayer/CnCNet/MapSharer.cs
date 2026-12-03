@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Text;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -297,8 +298,14 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
             return null;
         }
 
+        internal static bool IsValidMapSHA1(string sha1) =>
+            sha1 != null && sha1.Length == 40 && sha1.All(Uri.IsHexDigit);
+
         public static void DownloadMap(string sha1, string myGame)
         {
+            if (!IsValidMapSHA1(sha1))
+                return;
+
             lock (locker)
             {
                 if (MapDownloadQueue.Contains(sha1))
@@ -374,6 +381,12 @@ namespace DTAClient.Domain.Multiplayer.CnCNet
 
         private static string DownloadMain(string sha1, string myGame, out bool success)
         {
+            if (!IsValidMapSHA1(sha1))
+            {
+                success = false;
+                return "Invalid map SHA1.";
+            }
+
             string customMapsDirectory = ProgramConstants.GamePath + "Maps/Custom/";
 
             string destinationFilePath = customMapsDirectory + sha1 + ".zip";

@@ -1192,6 +1192,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             bool isMapOfficial = Conversions.BooleanFromString(mapOfficial, true);
 
             string mapSHA1 = parts[partIndex + 1];
+            if (!MapSharer.IsValidMapSHA1(mapSHA1))
+            {
+                AddNotice("The game host has sent an invalid map hash.", Color.Red);
+                return;
+            }
 
             string gameMode = parts[partIndex + 2];
 
@@ -2022,6 +2027,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <param name="mapSHA1">The SHA1 of the requested map.</param>
         private void HandleMapUploadRequest(string sender, string mapSHA1)
         {
+            if (!MapSharer.IsValidMapSHA1(mapSHA1))
+                return;
+
             if (hostUploadedMaps.Contains(mapSHA1))
             {
                 Logger.Log("HandleMapUploadRequest: Map " + mapSHA1 + " is already uploaded!");
@@ -2070,6 +2078,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// </summary>
         private void HandleMapTransferFailMessage(string sender, string sha1)
         {
+            if (!MapSharer.IsValidMapSHA1(sha1))
+                return;
+
             if (sender == hostName)
             {
                 AddNotice("The game host failed to upload the map to the CnCNet map database.");
@@ -2101,7 +2112,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void HandleMapDownloadRequest(string sender, string sha1)
         {
-            if (sender != hostName)
+            if (sender != hostName || !MapSharer.IsValidMapSHA1(sha1))
                 return;
 
             hostUploadedMaps.Add(sha1);

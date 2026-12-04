@@ -841,6 +841,9 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
             }
 
+            if (!TryPrepareMapForLaunch(out IniFile mapIni))
+                return;
+
             if (Players.Count > 1)
             {
                 AddNotice("Contacting tunnel server...");
@@ -877,7 +880,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             Players.ForEach(pInfo => pInfo.IsInGame = true);
 
-            StartGame();
+            StartGame(mapIni);
         }
 
         protected override void RequestPlayerOptions(int side, int color, int start, int team)
@@ -1520,10 +1523,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             if (parts.Length < 1)
                 return;
 
-            UniqueGameID = Conversions.IntFromString(parts[0], -1);
-            if (UniqueGameID < 0)
+            int gameId = Conversions.IntFromString(parts[0], -1);
+            if (gameId < 0 || !TryPrepareMapForLaunch(out IniFile mapIni))
                 return;
 
+            UniqueGameID = gameId;
             for (int i = 1; i < parts.Length; i += 2)
             {
                 if (parts.Length <= i + 1)
@@ -1549,7 +1553,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 pInfo.Port = port;
             }
 
-            StartGame();
+            StartGame(mapIni);
         }
 
         private bool CanLaunchWithCurrentRoster()
@@ -1582,7 +1586,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             return true;
         }
 
-        protected override void StartGame()
+        protected override void StartGame(IniFile mapIni)
         {
             AddNotice("Starting game..");
 
@@ -1598,7 +1602,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             try
             {
-                base.StartGame();
+                base.StartGame(mapIni);
             }
             catch
             {

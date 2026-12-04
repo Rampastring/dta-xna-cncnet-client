@@ -14,7 +14,7 @@ namespace DTAClient.Domain.Multiplayer
         public const string MAP_FILE_EXTENSION = ".map";
         private const string CUSTOM_MAPS_DIRECTORY = "Maps/Custom";
 
-        private const int MAP_CACHE_VERSION = 10;
+        private const int MAP_CACHE_VERSION = 11;
 
         /// <summary>
         /// List of game modes.
@@ -234,11 +234,15 @@ namespace DTAClient.Domain.Multiplayer
 
             Logger.Log("LoadCustomMap: Loading custom map " + mapPath);
             Map map = new Map(mapPath, false);
-            var sha1 = Utilities.CalculateSHA1ForFile(map.CompleteFilePath);
+            if (!map.TryReadFileHash())
+            {
+                resultMessage = $"Reading map {mapPath} failed!";
+                return null;
+            }
 
             foreach (GameMode gm in GameModes)
             {
-                if (gm.Maps.Find(m => m.SHA1 == sha1) != null)
+                if (gm.Maps.Find(m => m.SHA1 == map.SHA1) != null)
                 {
                     Logger.Log("LoadCustomMap: Custom map " + mapPath + " is already loaded!");
                     resultMessage = $"Map {mapPath} is already loaded.";
@@ -247,9 +251,7 @@ namespace DTAClient.Domain.Multiplayer
                 }
             }
 
-            map.SHA1 = sha1;
-            map.SetInfoFromMap(map.CompleteFilePath);
-            if (map.IsLoaded)
+            if (map.SetInfoFromMap(map.CompleteFilePath))
             {
                 AddMapToGameModes(map, true);
                 map.WriteInfoToCacheINI(mapCacheIni);

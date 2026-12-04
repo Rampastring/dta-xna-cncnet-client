@@ -138,8 +138,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             if (error == null)
             {
-                SaveSettings();
-                StartGame();
+                if (TryPrepareMapForLaunch(out IniFile mapIni))
+                {
+                    SaveSettings();
+                    StartGame(mapIni);
+                }
+
                 return;
             }
 

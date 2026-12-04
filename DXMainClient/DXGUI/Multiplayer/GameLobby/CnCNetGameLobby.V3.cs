@@ -6,6 +6,7 @@ using DTAClient.Domain.Multiplayer;
 using DTAClient.Domain.Multiplayer.CnCNet;
 using DTAClient.Online;
 using Microsoft.Xna.Framework;
+using Rampastring.Tools;
 
 namespace DTAClient.DXGUI.Multiplayer.GameLobby
 {
@@ -126,7 +127,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         {
             tunnelSession.BeginHostLaunch(() =>
             {
-                if (!Locked || !CanLaunchWithCurrentRoster())
+                if (!Locked || !CanLaunchWithCurrentRoster() || !TryPrepareMapForLaunch(out IniFile mapIni))
                     return;
 
                 string payload = tunnelSession.Negotiator.GenerateV3StartPayload();
@@ -135,7 +136,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
                 channel.SendCTCPMessage($"STARTV3 {UniqueGameID};{payload}", QueuedMessageType.SYSTEM_MESSAGE, 10);
                 Players.ForEach(p => p.IsInGame = true);
-                StartGame();
+                StartGame(mapIni);
             });
         }
 
@@ -153,12 +154,12 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 return;
             }
 
-            if (!tunnelSession.StartBridge())
+            if (!TryPrepareMapForLaunch(out IniFile mapIni) || !tunnelSession.StartBridge())
                 return;
 
             UniqueGameID = gameId;
             Players.ForEach(p => p.IsInGame = true);
-            StartGame();
+            StartGame(mapIni);
         }
     }
 }

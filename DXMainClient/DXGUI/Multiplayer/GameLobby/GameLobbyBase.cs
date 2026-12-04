@@ -870,7 +870,10 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 // Co-Op map disallowed side logic
 
                 foreach (int disallowedSideIndex in Map.CoopInfo.DisallowedPlayerSides)
-                    returnValue[disallowedSideIndex] = true;
+                {
+                    if (disallowedSideIndex >= 0 && disallowedSideIndex < returnValue.Length)
+                        returnValue[disallowedSideIndex] = true;
+                }
             }
 
             if (GameMode != null)
@@ -1225,15 +1228,17 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
         /// <summary>
         /// Writes spawnmap.ini.
         /// </summary>
-        private void WriteMap(PlayerHouseInfo[] houseInfos)
+        private void WriteMap(PlayerHouseInfo[] houseInfos, IniFile mapIni)
         {
             File.Delete(ProgramConstants.GamePath + ProgramConstants.SPAWNMAP_INI);
 
             Logger.Log("Writing map.");
 
-            Logger.Log("Loading map INI from " + Map.CompleteFilePath);
-
-            IniFile mapIni = Map.GetMapIni();
+            if (mapIni == null)
+            {
+                Logger.Log("Loading map INI from " + Map.CompleteFilePath);
+                mapIni = Map.GetMapIni();
+            }
 
             IniFile globalCodeIni = new IniFile(ProgramConstants.GamePath + "INI/Map Code/GlobalCode.ini");
 
@@ -1352,15 +1357,67 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             spawnIni.WriteIniFile();
         }
 
+        protected bool TryPrepareMapForLaunch(out IniFile mapIni)
+        {
+            mapIni = null;
+            if (Map == null)
+                return false;
+
+            if (Map.Official)
+                return true;
+
+            string error = GetCustomCoopLaunchError();
+            if (error == null)
+            {
+                Logger.Log("Loading map INI from " + Map.CompleteFilePath);
+                if (Map.TryGetMapIni(out mapIni, out error))
+                    return true;
+            }
+
+            Logger.Log($"Unable to launch custom map {Map.CompleteFilePath}. {error}");
+            XNAMessageBox.Show(WindowManager, "Cannot launch game", $"Unable to launch custom map {Map.Name}.{Environment.NewLine}{error}");
+            return false;
+        }
+
+        private string GetCustomCoopLaunchError()
+        {
+            CoopMapInfo coop = Map.CoopInfo;
+            if (coop == null)
+                return null;
+
+            if (coop.DisallowedPlayerSides.Any(index => index < 0 || index >= SideCount))
+                return "DisallowedPlayerSides contains an invalid side index.";
+
+            if (coop.DisallowedPlayerColors.Any(index => index < 0 || index >= MPColors.Count))
+                return "DisallowedPlayerColors contains an invalid color index.";
+
+            bool[] disallowedSides = GetDisallowedSides();
+            if (disallowedSides.All(disallowed => disallowed))
+                return "No player sides are available.";
+
+            var players = Players.Concat(AIPlayers);
+            foreach (PlayerInfo player in players)
+            {
+                int side = player.SideId;
+                if (side > 0 && side < RandomSelectorCount && RandomSelectors[side - 1].All(index => disallowedSides[index]))
+                    return "A selected random side group contains no available sides.";
+            }
+
+            if (GetFreePlayerColors().Count < players.Count(player => player.ColorId == 0))
+                return "There are not enough available player colors.";
+
+            return null;
+        }
+
         /// <summary>
         /// Writes spawn.ini, writes the map file, initializes statistics and
         /// starts the game process.
         /// </summary>
-        protected virtual void StartGame()
+        protected virtual void StartGame(IniFile mapIni)
         {
             PlayerHouseInfo[] houseInfos = WriteSpawnIni();
             InitializeMatchStatistics(houseInfos);
-            WriteMap(houseInfos);
+            WriteMap(houseInfos, mapIni);
 
             GameProcessLogic.GameProcessExited += GameProcessExited_Callback;
 
@@ -1763,7 +1820,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                 // Co-Op map disallowed color logic
                 foreach (int disallowedColorIndex in map.CoopInfo.DisallowedPlayerColors)
                 {
-                    if (disallowedColorIndex >= MPColors.Count)
+                    if (disallowedColorIndex < 0 || disallowedColorIndex >= MPColors.Count)
                         continue;
 
                     foreach (XNADropDown ddColor in ddPlayerColors)

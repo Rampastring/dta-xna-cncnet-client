@@ -316,12 +316,21 @@ namespace DTAClient.Domain.Multiplayer
 
         public void Load(IniFile mapCacheIni)
         {
-            SHA1 = Utilities.CalculateSHA1ForFile(CompleteFilePath);
-
-            if (!SetInfoFromCacheINI(mapCacheIni))
-            {
-                SetInfoFromMap(CompleteFilePath);
+            if (TryReadFileHash() && !SetInfoFromCacheINI(mapCacheIni) && SetInfoFromMap(CompleteFilePath))
                 WriteInfoToCacheINI(mapCacheIni);
+        }
+
+        internal bool TryReadFileHash()
+        {
+            try
+            {
+                SHA1 = Utilities.CalculateSHA1ForFile(CompleteFilePath);
+                return !string.IsNullOrEmpty(SHA1);
+            }
+            catch (Exception ex) when (!Official && (ex is IOException || ex is UnauthorizedAccessException))
+            {
+                Logger.Log($"Reading custom map {CompleteFilePath} failed. {ex.Message}");
+                return false;
             }
         }
 
@@ -351,7 +360,6 @@ namespace DTAClient.Domain.Multiplayer
                 StartingLocationCount = section.GetIntValue(nameof(StartingLocationCount), MaxPlayers);
                 EnforceMaxPlayers = section.GetBooleanValue("EnforceMaxPlayers", false);
                 Briefing = section.GetStringValue("Briefing", string.Empty).Replace("@", Environment.NewLine);
-                SHA1 = Utilities.CalculateSHA1ForFile(CompleteFilePath);
                 IsCoop = section.GetBooleanValue("IsCoop", false);
                 Credits = section.GetIntValue("Credits", -1);
                 UnitCount = section.GetIntValue("UnitCount", -1);
@@ -414,12 +422,13 @@ namespace DTAClient.Domain.Multiplayer
         {
             if (startingLocations == null)
             {
-                startingLocations = new List<Point>();
-
+                var locations = new List<Point>(waypoints.Count);
                 foreach (string waypoint in waypoints)
                 {
-                    startingLocations.Add(GetWaypointCoords(waypoint, actualSize, localSize, previewSize));
+                    locations.Add(GetWaypointCoords(waypoint, actualSize, localSize, previewSize));
                 }
+
+                startingLocations = locations;
             }
 
             return startingLocations;
@@ -544,6 +553,9 @@ namespace DTAClient.Domain.Multiplayer
                     waypoints.Add(waypoint);
                 }
 
+                if (!Official)
+                    ValidatePreviewGeometry();
+
                 ParseForcedOptions(iniFile, "ForcedOptions");
                 ParseSpawnIniOptions(iniFile, "ForcedSpawnIniOptions");
 
@@ -551,9 +563,9 @@ namespace DTAClient.Domain.Multiplayer
 
                 return true;
             }
-            catch
+            catch (Exception ex)
             {
-                Logger.Log("Loading map " + path + " failed!");
+                Logger.Log($"Loading map {path} failed. {ex.Message}");
                 return false;
             }
         }
@@ -586,8 +598,7 @@ namespace DTAClient.Domain.Multiplayer
 
         private void ReadExtraTextures(IniSection section)
         {
-            int i = 0;
-            while (true)
+            for (int i = 0; ; i++)
             {
                 // Format example:
                 // ExtraTexture0=oilderrick.png,200,150
@@ -605,9 +616,8 @@ namespace DTAClient.Domain.Multiplayer
 
                 bool success = int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int x);
                 success &= int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int y);
-                extraTextures.Add(new ExtraMapPreviewTexture(parts[0], new Point(x, y)));
-
-                i++;
+                if (success)
+                    extraTextures.Add(new ExtraMapPreviewTexture(parts[0], new Point(x, y)));
             }
         }
 
@@ -671,30 +681,55 @@ namespace DTAClient.Domain.Multiplayer
 
             if (!Official)
             {
-                // Extract preview from the map itself
-
-                if (mapIni == null)
+                try
                 {
-                    mapIni = new IniFile();
-                    mapIni.FileName = CompleteFilePath;
-                    mapIni.AddSection("Preview");
-                    mapIni.AddSection("PreviewPack");
-                    mapIni.AllowNewSections = false;
+                    // Extract preview from the map itself.
+                    if (mapIni == null)
+                    {
+                        var previewIni = new IniFile();
+                        previewIni.FileName = CompleteFilePath;
+                        previewIni.AddSection("Preview");
+                        previewIni.AddSection("PreviewPack");
+                        previewIni.AllowNewSections = false;
+                        previewIni.Parse();
+                        mapIni = previewIni;
+                    }
 
-                    mapIni.Parse();
+                    using (System.Drawing.Bitmap preview = MapPreviewExtractor.ExtractMapPreview(mapIni))
+                    {
+                        if (preview != null)
+                        {
+                            Texture2D texture = AssetLoader.TextureFromImage(preview);
+                            if (texture != null)
+                                return texture;
+                        }
+                    }
                 }
-
-                System.Drawing.Bitmap preview = MapPreviewExtractor.ExtractMapPreview(mapIni);
-
-                if (preview != null)
+                catch (Exception ex) when (ex is IniParseException || ex is IOException ||
+                    ex is UnauthorizedAccessException || ex is ArgumentException)
                 {
-                    Texture2D texture = AssetLoader.TextureFromImage(preview);
-                    if (texture != null)
-                        return texture;
+                    Logger.Log($"Reading preview for custom map {CompleteFilePath} failed. {ex.Message}");
                 }
             }
 
             return AssetLoader.CreateTexture(Color.Black, 10, 10);
+        }
+
+        internal bool TryGetMapIni(out IniFile iniFile, out string error)
+        {
+            try
+            {
+                iniFile = GetMapIni();
+                error = null;
+                return true;
+            }
+            catch (Exception ex) when (!Official && (ex is IniParseException || ex is IOException ||
+                ex is UnauthorizedAccessException || ex is FormatException || ex is ArgumentException))
+            {
+                iniFile = null;
+                error = ex.Message;
+                return false;
+            }
         }
 
         public IniFile GetMapIni()
@@ -705,6 +740,12 @@ namespace DTAClient.Domain.Multiplayer
             {
                 var extraIni = new IniFile(ProgramConstants.GamePath + "INI/Map Code/" + ExtraININame);
                 IniFile.ConsolidateIniFiles(mapIni, extraIni);
+            }
+
+            if (!Official)
+            {
+                ValidateMapRectangles(mapIni.GetStringValue("Map", "Size", string.Empty).Split(','),
+                    mapIni.GetStringValue("Map", "LocalSize", string.Empty).Split(','));
             }
 
             return mapIni;
@@ -826,41 +867,59 @@ namespace DTAClient.Domain.Multiplayer
             return actualSize[2] + "x" + actualSize[3];
         }
 
+        private void ValidatePreviewGeometry()
+        {
+            ValidateMapRectangles(actualSize, localSize);
+
+            if (waypoints.Any(waypoint => !int.TryParse(waypoint, NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out int cell) || cell < 0))
+            {
+                throw new FormatException("The [Waypoints] section has an invalid starting location.");
+            }
+        }
+
+        private static void ValidateMapRectangles(string[] size, string[] localSize)
+        {
+            if (!IsValidMapRectangle(size) || !IsValidMapRectangle(localSize))
+                throw new FormatException("The [Map] section has a missing or invalid Size or LocalSize.");
+        }
+
+        private static bool IsValidMapRectangle(string[] values)
+        {
+            return values.Length >= 4 &&
+                int.TryParse(values[0], out _) && int.TryParse(values[1], out _) &&
+                int.TryParse(values[2], out int width) && width > 0 &&
+                int.TryParse(values[3], out int height) && height > 0;
+        }
+
         /// <summary>
         /// Converts a waypoint's coordinate string into pixel coordinates on the preview image.
         /// </summary>
-        /// <returns>The waypoint's location on the map preview as a point.</returns>
         private static Point GetWaypointCoords(string waypoint, string[] actualSizeValues, string[] localSizeValues,
             Point previewSizePoint)
         {
-            int xCoordIndex = waypoint.Length - 3;
-
-            int isoTileY = Convert.ToInt32(waypoint.Substring(0, xCoordIndex));
-            int isoTileX = Convert.ToInt32(waypoint.Substring(xCoordIndex));
-
-            return GetIsoTilePixelCoord(isoTileX, isoTileY, actualSizeValues, localSizeValues, previewSizePoint);
+            int cell = int.Parse(waypoint, CultureInfo.InvariantCulture);
+            return GetIsoTilePixelCoord(cell % 1000, cell / 1000, actualSizeValues, localSizeValues, previewSizePoint);
         }
 
         private static Point GetIsoTilePixelCoord(int isoTileX, int isoTileY, string[] actualSizeValues, string[] localSizeValues, Point previewSizePoint)
         {
-            int rx = isoTileX - isoTileY + Convert.ToInt32(actualSizeValues[2]) - 1;
-            int ry = isoTileX + isoTileY - Convert.ToInt32(actualSizeValues[2]) - 1;
+            long mapWidth = Convert.ToInt32(actualSizeValues[2]);
+            long rx = isoTileX - (long)isoTileY + mapWidth - 1;
+            long ry = isoTileX + (long)isoTileY - mapWidth - 1;
 
-            int pixelPosX = rx * MainClientConstants.MAP_CELL_SIZE_X / 2;
-            int pixelPosY = ry * MainClientConstants.MAP_CELL_SIZE_Y / 2;
+            long cellWidth = MainClientConstants.MAP_CELL_SIZE_X;
+            long cellHeight = MainClientConstants.MAP_CELL_SIZE_Y;
+            long pixelPosX = rx * cellWidth / 2 - Convert.ToInt32(localSizeValues[0]) * cellWidth;
+            long pixelPosY = ry * cellHeight / 2 - Convert.ToInt32(localSizeValues[1]) * cellHeight;
 
-            pixelPosX = pixelPosX - (Convert.ToInt32(localSizeValues[0]) * MainClientConstants.MAP_CELL_SIZE_X);
-            pixelPosY = pixelPosY - (Convert.ToInt32(localSizeValues[1]) * MainClientConstants.MAP_CELL_SIZE_Y);
+            long mapSizeX = Convert.ToInt32(localSizeValues[2]) * cellWidth;
+            long mapSizeY = Convert.ToInt32(localSizeValues[3]) * cellHeight;
+            double previewX = (double)pixelPosX / mapSizeX * previewSizePoint.X;
+            double previewY = (double)pixelPosY / mapSizeY * previewSizePoint.Y;
 
-            // Calculate map size
-            int mapSizeX = Convert.ToInt32(localSizeValues[2]) * MainClientConstants.MAP_CELL_SIZE_X;
-            int mapSizeY = Convert.ToInt32(localSizeValues[3]) * MainClientConstants.MAP_CELL_SIZE_Y;
-
-            double ratioX = Convert.ToDouble(pixelPosX) / mapSizeX;
-            double ratioY = Convert.ToDouble(pixelPosY) / mapSizeY;
-
-            int pixelX = Convert.ToInt32(ratioX * previewSizePoint.X);
-            int pixelY = Convert.ToInt32(ratioY * previewSizePoint.Y);
+            int pixelX = Convert.ToInt32(Math.Max(int.MinValue, Math.Min(int.MaxValue, previewX)));
+            int pixelY = Convert.ToInt32(Math.Max(int.MinValue, Math.Min(int.MaxValue, previewY)));
 
             return new Point(pixelX, pixelY);
         }

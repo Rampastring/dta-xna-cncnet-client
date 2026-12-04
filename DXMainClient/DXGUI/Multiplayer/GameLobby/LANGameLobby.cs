@@ -517,7 +517,11 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             BroadcastMessage(sb.ToString());
         }
 
-        protected override void HostLaunchGame() => BroadcastMessage(LAUNCH_GAME_COMMAND + " " + UniqueGameID);
+        protected override void HostLaunchGame()
+        {
+            if (TryPrepareMapForLaunch(out _))
+                BroadcastMessage(LAUNCH_GAME_COMMAND + " " + UniqueGameID);
+        }
 
         protected override string GetIPAddressForPlayer(PlayerInfo player)
         {
@@ -1081,12 +1085,13 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
         private void HandleGameLaunchCommand(string gameId)
         {
-            Players.ForEach(pInfo => pInfo.IsInGame = true);
-            UniqueGameID = Conversions.IntFromString(gameId, -1);
-            if (UniqueGameID < 0)
+            int id = Conversions.IntFromString(gameId, -1);
+            if (id < 0 || !TryPrepareMapForLaunch(out IniFile mapIni))
                 return;
 
-            StartGame();
+            UniqueGameID = id;
+            Players.ForEach(pInfo => pInfo.IsInGame = true);
+            StartGame(mapIni);
         }
 
         private void HandlePing()

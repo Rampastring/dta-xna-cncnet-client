@@ -892,6 +892,24 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
             CopyPlayerDataToUI();
         }
 
+        protected void ApplyGameOptionDropDown(GameLobbyDropDown dropDown, int selectedIndex)
+        {
+            // Maps can force -1 to clear a selection and omit the option from spawn.ini.
+            if (selectedIndex < -1 || selectedIndex >= dropDown.Items.Count)
+                return;
+
+            if (dropDown.SelectedIndex != selectedIndex)
+            {
+                string name = dropDown.OptionName ?? dropDown.Name;
+                if (selectedIndex == -1)
+                    AddNotice("The game host has cleared " + name);
+                else
+                    AddNotice("The game host has set " + name + " to " + dropDown.Items[selectedIndex].Text);
+            }
+
+            dropDown.SelectedIndex = selectedIndex;
+        }
+
         protected abstract void HostLaunchGame();
 
         protected override void CopyPlayerDataFromUI(object sender, EventArgs e)

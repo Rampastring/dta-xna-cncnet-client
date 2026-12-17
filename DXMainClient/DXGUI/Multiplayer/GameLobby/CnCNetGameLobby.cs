@@ -1365,24 +1365,7 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
                     return;
                 }
 
-                GameLobbyDropDown dropDown = DropDowns[i - checkBoxIntegerCount];
-
-                if (ddSelectedIndex < -1 || ddSelectedIndex >= dropDown.Items.Count)
-                    continue;
-
-                if (dropDown.SelectedIndex != ddSelectedIndex)
-                {
-                    string ddName = dropDown.OptionName;
-                    if (dropDown.OptionName == null)
-                        ddName = dropDown.Name;
-
-                    if (ddSelectedIndex > -1)
-                        AddNotice("The game host has set " + ddName + " to " + dropDown.Items[ddSelectedIndex].Text);
-                    else
-                        AddNotice("The game host has cleared " + ddName);
-                }
-
-                dropDown.SelectedIndex = ddSelectedIndex;
+                ApplyGameOptionDropDown(DropDowns[i - checkBoxIntegerCount], ddSelectedIndex);
             }
 
             int randomSeed;

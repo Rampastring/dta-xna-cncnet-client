@@ -1049,24 +1049,8 @@ namespace DTAClient.DXGUI.Multiplayer.GameLobby
 
             for (int i = 0; i < DropDowns.Count; i++)
             {
-                int index = Conversions.IntFromString(parts[CheckBoxes.Count + i], -1);
-
-                GameLobbyDropDown dd = DropDowns[i];
-
-                if (index < 0 || index >= dd.Items.Count)
-                    return;
-
-                int oldValue = dd.SelectedIndex;
-                dd.SelectedIndex = index;
-
-                if (index != oldValue)
-                {
-                    string ddName = dd.OptionName;
-                    if (dd.OptionName == null)
-                        ddName = dd.Name;
-
-                    AddNotice("The game host has set " + ddName + " to " + dd.SelectedItem.Text);
-                }
+                if (int.TryParse(parts[CheckBoxes.Count + i], out int index))
+                    ApplyGameOptionDropDown(DropDowns[i], index);
             }
         }
 
